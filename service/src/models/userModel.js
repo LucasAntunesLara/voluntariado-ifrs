@@ -1,6 +1,6 @@
 /**
  * @file userModel.js
- * @description Modelo de dados para operações de usuários no MySQL.
+ * @description Modelo de dados para operações de usuários com Prisma.
  */
 const db = require('../config/database')
 
@@ -11,10 +11,10 @@ class UserModel {
    * @returns {Promise<Object|null>} Dados do usuário ou nulo.
    */
   async findByEmail(email) {
-    const query =
-      'SELECT id, name, email, password, role FROM users WHERE email = ?'
-    const [rows] = await db.execute(query, [email])
-    return rows[0] || null
+    return db.user.findUnique({
+      where: {email},
+      select: {id: true, name: true, email: true, password: true, role: true},
+    })
   }
 
   /**
@@ -23,13 +23,19 @@ class UserModel {
    * @returns {Promise<Object|null>} Perfil encontrado ou null se a conta não existir.
    */
   async findProfileById(id) {
-    const [rows] = await db.execute(
-      `SELECT u.id, u.name, u.email, u.role, u.created_at AS createdAt
-       FROM users u
-       WHERE u.id = ?`,
-      [id],
-    )
-    return rows[0] || null
+    const user = await db.user.findUnique({
+      where: {id: Number(id)},
+      select: {id: true, name: true, email: true, role: true, created_at: true},
+    })
+
+    if (!user) return null
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      createdAt: user.created_at,
+    }
   }
 
   /**
@@ -40,32 +46,19 @@ class UserModel {
    * @throws {Error} Com status 404 se a conta não existir; repassa falhas de banco de dados.
    */
   async updateProfile(id, {name, email}) {
-    const connection = await db.getConnection()
-    try {
-      await connection.beginTransaction()
-
-      const [users] = await connection.execute(
-        'SELECT id FROM users WHERE id = ? FOR UPDATE',
-        [id],
-      )
-      if (!users[0]) {
+    await db.$transaction(async transaction => {
+      const user = await transaction.user.findUnique({
+        where: {id: Number(id)},
+        select: {id: true},
+      })
+      if (!user) {
         const error = new Error('Conta não encontrada.')
         error.status = 404
         throw error
       }
 
-      await connection.execute(
-        'UPDATE users SET name = ?, email = ? WHERE id = ?',
-        [name, email, id],
-      )
-
-      await connection.commit()
-    } catch (error) {
-      await connection.rollback()
-      throw error
-    } finally {
-      connection.release()
-    }
+      await transaction.user.update({where: {id: user.id}, data: {name, email}})
+    })
   }
 
   /**
@@ -74,8 +67,8 @@ class UserModel {
    * @returns {Promise<boolean>} Indica se uma conta foi removida.
    */
   async deleteAccount(id) {
-    const [result] = await db.execute('DELETE FROM users WHERE id = ?', [id])
-    return result.affectedRows > 0
+    const result = await db.user.deleteMany({where: {id: Number(id)}})
+    return result.count > 0
   }
 
   /**
@@ -96,30 +89,21 @@ class UserModel {
     password,
     courseOrAffiliation = 'Comunidade Externa',
   }) {
-    const connection = await db.getConnection()
-    try {
-      await connection.beginTransaction()
-      const [userResult] = await connection.execute(
-        "INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, 'volunteer')",
-        [name, email, password],
-      )
-      await connection.execute(
-        'INSERT INTO volunteers (user_id, phone, course_or_affiliation) VALUES (?, ?, ?)',
-        [userResult.insertId, phone, courseOrAffiliation],
-      )
-      await connection.commit()
-      return {
-        id: userResult.insertId,
+    return db.user.create({
+      data: {
         name,
         email,
+        password,
         role: 'volunteer',
-      }
-    } catch (error) {
-      await connection.rollback()
-      throw error
-    } finally {
-      connection.release()
-    }
+        volunteer: {
+          create: {
+            phone,
+            course_or_affiliation: courseOrAffiliation,
+          },
+        },
+      },
+      select: {id: true, name: true, email: true, role: true},
+    })
   }
 
   /**
@@ -129,11 +113,10 @@ class UserModel {
    * Dados básicos da conta criada.
    */
   async createAdmin({name, email, password}) {
-    const [result] = await db.execute(
-      "INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, 'admin')",
-      [name, email, password],
-    )
-    return {id: result.insertId, name, email, role: 'admin'}
+    return db.user.create({
+      data: {name, email, password, role: 'admin'},
+      select: {id: true, name: true, email: true, role: true},
+    })
   }
 }
 

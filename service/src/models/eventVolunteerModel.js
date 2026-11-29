@@ -3,7 +3,9 @@
  * @description Camada de Model para gerir as inscrições de voluntários em eventos.
  */
 
-const pool = require('../config/database')
+const db = require('../config/database')
+
+const registrationOrder = {pending: 0, rejected: 1, approved: 2}
 
 class EventVolunteerModel {
   /**
@@ -13,11 +15,10 @@ class EventVolunteerModel {
    * @returns {Promise<boolean>} True se removido com sucesso.
    */
   async delete(eventId, volunteerId) {
-    const [result] = await pool.query(
-      'DELETE FROM event_volunteers WHERE event_id = ? AND volunteer_id = ?',
-      [eventId, volunteerId],
-    )
-    return result.affectedRows > 0
+    const result = await db.eventVolunteer.deleteMany({
+      where: {event_id: eventId, volunteer_id: volunteerId},
+    })
+    return result.count > 0
   }
 
   /**
@@ -27,11 +28,10 @@ class EventVolunteerModel {
    * @returns {Promise<boolean>} Indica se uma inscrição foi removida.
    */
   async deleteRegistration(eventId, registrationId) {
-    const [result] = await pool.query(
-      'DELETE FROM event_volunteers WHERE event_id = ? AND id = ?',
-      [eventId, registrationId],
-    )
-    return result.affectedRows > 0
+    const result = await db.eventVolunteer.deleteMany({
+      where: {event_id: eventId, id: registrationId},
+    })
+    return result.count > 0
   }
 
   /**
@@ -40,11 +40,9 @@ class EventVolunteerModel {
    * @returns {Promise<number>} Número total de inscritos.
    */
   async countByEvent(eventId) {
-    const [rows] = await pool.query(
-      "SELECT COUNT(*) as total FROM event_volunteers WHERE event_id = ? AND status = 'approved'",
-      [eventId],
-    )
-    return rows[0].total
+    return db.eventVolunteer.count({
+      where: {event_id: eventId, status: 'approved'},
+    })
   }
 
   /**
@@ -56,67 +54,56 @@ class EventVolunteerModel {
    * ou já existir uma solicitação/inscrição não recusada.
    */
   async createRequest(eventId, userId) {
-    const connection = await pool.getConnection()
-    try {
-      await connection.beginTransaction()
+    return db.$transaction(
+      async transaction => {
+        const event = await transaction.event.findUnique({
+          where: {id: eventId},
+          select: {id: true, max_volunteers: true},
+        })
+        if (!event) {
+          const error = new Error('Evento não encontrado.')
+          error.status = 404
+          throw error
+        }
 
-      const [events] = await connection.query(
-        'SELECT id, max_volunteers FROM events WHERE id = ? FOR UPDATE',
-        [eventId],
-      )
-      const event = events[0]
-      if (!event) {
-        const error = new Error('Evento não encontrado.')
-        error.status = 404
-        throw error
-      }
+        const confirmedCount = await transaction.eventVolunteer.count({
+          where: {event_id: eventId, status: 'approved'},
+        })
+        if (confirmedCount >= event.max_volunteers) {
+          const error = new Error(
+            'Não há mais vagas disponíveis para este evento.',
+          )
+          error.status = 409
+          throw error
+        }
 
-      const [confirmedVolunteers] = await connection.query(
-        "SELECT id FROM event_volunteers WHERE event_id = ? AND status = 'approved' FOR UPDATE",
-        [eventId],
-      )
-      if (confirmedVolunteers.length >= event.max_volunteers) {
-        const error = new Error(
-          'Não há mais vagas disponíveis para este evento.',
-        )
-        error.status = 409
-        throw error
-      }
+        const existingRequest = await transaction.eventVolunteer.findFirst({
+          where: {event_id: eventId, user_id: userId},
+          select: {id: true, status: true},
+        })
+        if (existingRequest && existingRequest.status !== 'rejected') {
+          const error = new Error(
+            'Você já possui uma solicitação ou inscrição para este evento.',
+          )
+          error.status = 409
+          throw error
+        }
 
-      const [existingRows] = await connection.query(
-        'SELECT id, status FROM event_volunteers WHERE event_id = ? AND user_id = ? FOR UPDATE',
-        [eventId, userId],
-      )
-      const existingRequest = existingRows[0]
-      if (existingRequest && existingRequest.status !== 'rejected') {
-        const error = new Error(
-          'Você já possui uma solicitação ou inscrição para este evento.',
-        )
-        error.status = 409
-        throw error
-      }
+        const request = existingRequest
+          ? await transaction.eventVolunteer.update({
+              where: {id: existingRequest.id},
+              data: {status: 'pending', registered_at: new Date()},
+              select: {id: true},
+            })
+          : await transaction.eventVolunteer.create({
+              data: {event_id: eventId, user_id: userId, status: 'pending'},
+              select: {id: true},
+            })
 
-      if (existingRequest) {
-        await connection.query(
-          "UPDATE event_volunteers SET status = 'pending', registered_at = CURRENT_TIMESTAMP WHERE id = ?",
-          [existingRequest.id],
-        )
-        await connection.commit()
-        return {id: existingRequest.id, eventId, status: 'pending'}
-      } else {
-        const [result] = await connection.query(
-          "INSERT INTO event_volunteers (event_id, user_id, status) VALUES (?, ?, 'pending')",
-          [eventId, userId],
-        )
-        await connection.commit()
-        return {id: result.insertId, eventId, status: 'pending'}
-      }
-    } catch (error) {
-      await connection.rollback()
-      throw error
-    } finally {
-      connection.release()
-    }
+        return {id: request.id, eventId, status: 'pending'}
+      },
+      {isolationLevel: 'Serializable'},
+    )
   }
 
   /**
@@ -129,72 +116,59 @@ class EventVolunteerModel {
    * já tiver sido analisada.
    */
   async reviewRequest(requestId, decision) {
-    const connection = await pool.getConnection()
-    try {
-      await connection.beginTransaction()
-
-      const [requestEvents] = await connection.query(
-        'SELECT event_id FROM event_volunteers WHERE id = ? AND user_id IS NOT NULL',
-        [requestId],
-      )
-      if (!requestEvents[0]) {
-        const error = new Error('Solicitação não encontrada.')
-        error.status = 404
-        throw error
-      }
-
-      const [events] = await connection.query(
-        'SELECT id, max_volunteers FROM events WHERE id = ? FOR UPDATE',
-        [requestEvents[0].event_id],
-      )
-      if (!events[0]) {
-        const error = new Error('Evento não encontrado.')
-        error.status = 404
-        throw error
-      }
-
-      const [requests] = await connection.query(
-        'SELECT id, event_id, user_id, status FROM event_volunteers WHERE id = ? AND user_id IS NOT NULL FOR UPDATE',
-        [requestId],
-      )
-      const request = requests[0]
-      if (!request || request.status !== 'pending') {
-        const error = new Error('Esta solicitação já foi analisada.')
-        error.status = 409
-        throw error
-      }
-
-      let status = decision
-
-      if (decision === 'approved') {
-        const [confirmedVolunteers] = await connection.query(
-          "SELECT id FROM event_volunteers WHERE event_id = ? AND status = 'approved' FOR UPDATE",
-          [request.event_id],
-        )
-        if (confirmedVolunteers.length >= events[0].max_volunteers) {
-          status = 'rejected'
+    return db.$transaction(
+      async transaction => {
+        const request = await transaction.eventVolunteer.findFirst({
+          where: {id: requestId, user_id: {not: null}},
+          select: {
+            id: true,
+            event_id: true,
+            user_id: true,
+            status: true,
+            event: {select: {id: true, max_volunteers: true}},
+          },
+        })
+        if (!request) {
+          const error = new Error('Solicitação não encontrada.')
+          error.status = 404
+          throw error
         }
-      }
+        if (!request.event) {
+          const error = new Error('Evento não encontrado.')
+          error.status = 404
+          throw error
+        }
+        if (request.status !== 'pending') {
+          const error = new Error('Esta solicitação já foi analisada.')
+          error.status = 409
+          throw error
+        }
 
-      await connection.query(
-        'UPDATE event_volunteers SET status = ? WHERE id = ?',
-        [status, requestId],
-      )
-      await connection.commit()
+        let status = decision
+        if (decision === 'approved') {
+          const confirmedCount = await transaction.eventVolunteer.count({
+            where: {event_id: request.event_id, status: 'approved'},
+          })
+          if (confirmedCount >= request.event.max_volunteers) {
+            status = 'rejected'
+          }
+        }
 
-      return {
-        id: request.id,
-        eventId: request.event_id,
-        userId: request.user_id,
-        status,
-        capacityRejected: decision === 'approved' && status === 'rejected',
-      }
-    } catch (error) {
-      await connection.rollback()
-      throw error
-    } finally {
-      connection.release()
-    }
+        await transaction.eventVolunteer.update({
+          where: {id: requestId},
+          data: {status},
+        })
+
+        return {
+          id: request.id,
+          eventId: request.event_id,
+          userId: request.user_id,
+          status,
+          capacityRejected: decision === 'approved' && status === 'rejected',
+        }
+      },
+      {isolationLevel: 'Serializable'},
+    )
   }
 
   /**
@@ -202,17 +176,31 @@ class EventVolunteerModel {
    * @returns {Promise<Array<Object>>} Solicitações ordenadas por estado e data de registro.
    */
   async findRequestsForAdmin() {
-    const [rows] = await pool.query(
-      `SELECT ev.id, ev.event_id AS eventId, ev.user_id AS userId, ev.status,
-              ev.registered_at AS requestedAt,
-              u.name AS userName, u.email AS userEmail,
-              e.title AS eventTitle, e.date AS eventDate
-       FROM event_volunteers ev
-       JOIN users u ON u.id = ev.user_id
-       JOIN events e ON e.id = ev.event_id
-       ORDER BY FIELD(ev.status, 'pending', 'rejected', 'approved'), ev.registered_at DESC`,
-    )
-    return rows
+    const requests = await db.eventVolunteer.findMany({
+      where: {user_id: {not: null}},
+      include: {
+        user: {select: {name: true, email: true}},
+        event: {select: {title: true, date: true}},
+      },
+    })
+
+    return requests
+      .sort(
+        (left, right) =>
+          registrationOrder[left.status] - registrationOrder[right.status] ||
+          right.registered_at - left.registered_at,
+      )
+      .map(request => ({
+        id: request.id,
+        eventId: request.event_id,
+        userId: request.user_id,
+        status: request.status,
+        requestedAt: request.registered_at,
+        userName: request.user.name,
+        userEmail: request.user.email,
+        eventTitle: request.event.title,
+        eventDate: request.event.date,
+      }))
   }
 
   /**
@@ -221,17 +209,19 @@ class EventVolunteerModel {
    * @returns {Promise<Array<Object>>} Solicitações do usuário, da mais recente para a mais antiga.
    */
   async findRequestsByUser(userId) {
-    const [rows] = await pool.query(
-      `SELECT ev.id, ev.event_id AS eventId, ev.status,
-              ev.registered_at AS requestedAt,
-              e.title AS eventTitle
-       FROM event_volunteers ev
-       JOIN events e ON e.id = ev.event_id
-       WHERE ev.user_id = ?
-       ORDER BY ev.registered_at DESC`,
-      [userId],
-    )
-    return rows
+    const requests = await db.eventVolunteer.findMany({
+      where: {user_id: userId},
+      include: {event: {select: {title: true}}},
+      orderBy: {registered_at: 'desc'},
+    })
+
+    return requests.map(request => ({
+      id: request.id,
+      eventId: request.event_id,
+      status: request.status,
+      requestedAt: request.registered_at,
+      eventTitle: request.event.title,
+    }))
   }
 
   /**
@@ -241,11 +231,9 @@ class EventVolunteerModel {
    * @returns {Promise<Object|null>} Registo da inscrição ou null.
    */
   async findByEventAndVolunteer(eventId, volunteerId) {
-    const [rows] = await pool.query(
-      'SELECT * FROM event_volunteers WHERE event_id = ? AND volunteer_id = ?',
-      [eventId, volunteerId],
-    )
-    return rows[0] || null
+    return db.eventVolunteer.findFirst({
+      where: {event_id: eventId, volunteer_id: volunteerId},
+    })
   }
 
   /**
@@ -254,19 +242,38 @@ class EventVolunteerModel {
    * @returns {Promise<Array>} Lista de voluntários.
    */
   async findVolunteersByEvent(eventId) {
-    const [rows] = await pool.query(
-      `SELECT ev.id AS registrationId, COALESCE(v.id, u.id) AS id,
-              u.name, u.email, v.phone,
-              v.course_or_affiliation, ev.registered_at, ev.status
-       FROM event_volunteers ev
-       LEFT JOIN volunteers v ON v.id = ev.volunteer_id
-       LEFT JOIN users u ON u.id = COALESCE(ev.user_id, v.user_id)
-       WHERE ev.event_id = ?
-         AND ev.status = 'approved'
-       ORDER BY ev.registered_at ASC`,
-      [eventId],
-    )
-    return rows
+    const registrations = await db.eventVolunteer.findMany({
+      where: {event_id: eventId, status: 'approved'},
+      include: {
+        volunteer: {
+          select: {
+            id: true,
+            phone: true,
+            course_or_affiliation: true,
+            user: {select: {id: true, name: true, email: true}},
+          },
+        },
+        user: {select: {id: true, name: true, email: true}},
+      },
+      orderBy: {registered_at: 'asc'},
+    })
+
+    return registrations.map(registration => {
+      const user = registration.user || registration.volunteer.user
+      const volunteer = registration.volunteer
+      return {
+        registrationId: registration.id,
+        id: volunteer ? volunteer.id : user.id,
+        name: user.name,
+        email: user.email,
+        phone: registration.volunteer_id ? volunteer.phone : null,
+        course_or_affiliation: registration.volunteer_id
+          ? volunteer.course_or_affiliation
+          : null,
+        registered_at: registration.registered_at,
+        status: registration.status,
+      }
+    })
   }
 }
 

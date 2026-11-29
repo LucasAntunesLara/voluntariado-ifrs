@@ -19,7 +19,7 @@ Este projeto foi desenvolvido para a **Prova P1** da disciplina de **Desenvolvim
 - **Navegação e formulários:** React Router, React Hook Form
 - **Comunicação com a API:** Axios
 - **Back-end:** Node.js e Express
-- **Banco de dados:** MySQL, acessado por `mysql2`
+- **Banco de dados e ORM:** MySQL e Prisma ORM
 - **Autenticação:** JWT (`jsonwebtoken`) e hash de senhas com `bcryptjs`
 - **Documentação da API:** Swagger/OpenAPI e JSDoc
 - **Qualidade de código:** ESLint e Prettier
@@ -37,10 +37,10 @@ O repositório contém dois módulos independentes, `client` e `service`. A API 
 │       ├── pages/              # Início, login, cadastro, eventos e painel
 │       └── services/           # Cliente HTTP da API
 ├── service/
+│   ├── prisma/                 # Schema, migrations e seeds do Prisma
 │   ├── src/
-│   │   ├── config/             # Conexão com o banco de dados
+│   │   ├── config/             # Cliente Prisma
 │   │   ├── controllers/        # Tratamento das requisições e respostas
-│   │   ├── database/           # Schema e dados iniciais do MySQL
 │   │   ├── middlewares/        # Autenticação JWT e autorização por perfil
 │   │   ├── models/             # Consultas e persistência
 │   │   ├── routes/             # Endpoints da API
@@ -52,7 +52,7 @@ O repositório contém dois módulos independentes, `client` e `service`. A API 
 
 ## 🗄️ Estrutura do Banco de Dados
 
-O script [`service/src/database/schema.sql`](service/src/database/schema.sql) cria o banco `ifrs_voluntariado`, suas tabelas e dados fictícios para desenvolvimento.
+O schema Prisma em [`service/prisma/schema.prisma`](service/prisma/schema.prisma) define as tabelas e relações. As migrations versionadas ficam em `service/prisma/migrations` e os dados de desenvolvimento são preparados por `service/prisma/seed.js`.
 
 ### `users`
 
@@ -124,32 +124,42 @@ Cada inscrição relaciona um evento a um cadastro de voluntário ou a uma conta
 
 ### 1. Configurar o banco de dados
 
-Na raiz do repositório, execute o script do schema usando um usuário MySQL com permissão para criar o banco:
+Crie o banco vazio `ifrs_voluntariado` no MySQL e configure a URL de conexão. Por exemplo:
 
 ```bash
-mysql -u root -p < service/src/database/schema.sql
+mysql -u root -p -e "CREATE DATABASE ifrs_voluntariado CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
 ```
 
-> **Atenção:** o script recria as tabelas e remove dados anteriores. Use-o em uma instância de desenvolvimento sem dados que você queira preservar.
+Para um banco novo, aplique as migrations e os seeds depois de configurar `service/.env`:
+
+```bash
+cd service
+npm run db:migrate:deploy
+npm run db:seed
+```
+
+Se já existe um banco criado pelo script SQL legado, não aplique a migration inicial diretamente: faça primeiro o baseline Prisma, registrando-a como aplicada com `npx prisma migrate resolve --applied 20261127000000_init` após confirmar que o schema atual corresponde à migration.
 
 ### 2. Configurar e iniciar a API
 
-Crie `service/.env` com as credenciais da sua instalação MySQL e uma chave JWT própria:
+Copie `service/.env.example` para `service/.env` e informe a URL da sua instalação MySQL e uma chave JWT própria:
 
 ```env
-DB_HOST=localhost
-DB_USER=root
-DB_PASSWORD=sua_senha_mysql
-DB_DATABASE=ifrs_voluntariado
+DATABASE_URL="mysql://root:sua_senha_mysql@localhost:3306/ifrs_voluntariado"
 PORT=3000
 JWT_SECRET=substitua_por_uma_chave_aleatoria
 ```
+
+O cliente Prisma também carrega `service/.env` mesmo quando a API é iniciada a partir da raiz do repositório. Arquivos `.env` antigos com `DB_HOST`, `DB_USER`, `DB_PASSWORD` e `DB_DATABASE` continuam aceitos; `DATABASE_URL`, quando definida, tem prioridade.
 
 No terminal:
 
 ```bash
 cd service
 npm install
+npm run db:generate
+npm run db:migrate:deploy
+npm run db:seed
 npm run dev
 ```
 
@@ -169,19 +179,22 @@ Abra o endereço indicado pelo Vite no terminal (normalmente `http://localhost:5
 
 ### Conta inicial de desenvolvimento
 
-O schema inclui a conta administrativa `admin@ifrs.edu.br` com senha `123456`, além de usuários e eventos fictícios. Use essas credenciais apenas localmente e altere ou remova as contas de exemplo em qualquer ambiente compartilhado.
+O seed inclui a conta administrativa `admin@ifrs.edu.br` com senha `123456`, além de usuários e eventos fictícios. Use essas credenciais apenas localmente e altere ou remova as contas de exemplo em qualquer ambiente compartilhado.
 
 ### Scripts disponíveis
 
-| Diretório | Comando           | Descrição                                   |
-| --------- | ----------------- | ------------------------------------------- |
-| `service` | `npm run dev`     | Inicia a API com reinicialização automática |
-| `service` | `npm start`       | Inicia a API                                |
-| `service` | `npm run lint`    | Executa o ESLint                            |
-| `client`  | `npm run dev`     | Inicia o servidor de desenvolvimento Vite   |
-| `client`  | `npm run build`   | Gera a versão de produção                   |
-| `client`  | `npm run preview` | Serve localmente a versão de produção       |
-| `client`  | `npm run lint`    | Executa o ESLint                            |
+| Diretório | Comando                     | Descrição                                   |
+| --------- | --------------------------- | ------------------------------------------- |
+| `service` | `npm run dev`               | Inicia a API com reinicialização automática |
+| `service` | `npm start`                 | Inicia a API                                |
+| `service` | `npm run lint`              | Executa o ESLint                            |
+| `service` | `npm run db:migrate`        | Cria/aplica migrations em desenvolvimento   |
+| `service` | `npm run db:migrate:deploy` | Aplica migrations versionadas               |
+| `service` | `npm run db:seed`           | Insere ou atualiza dados fictícios          |
+| `client`  | `npm run dev`               | Inicia o servidor de desenvolvimento Vite   |
+| `client`  | `npm run build`             | Gera a versão de produção                   |
+| `client`  | `npm run preview`           | Serve localmente a versão de produção       |
+| `client`  | `npm run lint`              | Executa o ESLint                            |
 
 ## 🛣️ Endpoints da API
 

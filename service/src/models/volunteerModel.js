@@ -1,6 +1,6 @@
 /**
  * @file volunteerModel.js
- * @description Camada de Model para operações de voluntários no MySQL.
+ * @description Camada de Model para operações de voluntários com Prisma.
  */
 
 const db = require('../config/database')
@@ -11,57 +11,61 @@ class VolunteerModel {
    * @returns {Promise<Array>} Lista de voluntários.
    */
   async findAll() {
-    const [volunteers] = await db.query(
-      `SELECT v.id, v.id AS volunteerId, u.id AS userId,
-              u.name, u.email, u.role, v.created_at AS createdAt, v.phone,
-              v.course_or_affiliation AS courseOrAffiliation
-       FROM volunteers v
-       JOIN users u ON u.id = v.user_id
-       WHERE u.role = 'volunteer'
-       ORDER BY u.name ASC`,
-    )
-
-    const [registrations] = await db.query(
-      `SELECT ev.user_id AS userId, ev.volunteer_id AS volunteerId,
-              e.title AS eventTitle, ev.status, ev.registered_at AS registeredAt
-       FROM event_volunteers ev
-       JOIN events e ON e.id = ev.event_id
-       WHERE ev.user_id IS NOT NULL OR ev.volunteer_id IS NOT NULL
-       ORDER BY ev.registered_at DESC`,
-    )
+    const [volunteers, registrations] = await Promise.all([
+      db.volunteer.findMany({
+        where: {user: {role: 'volunteer'}},
+        include: {user: true},
+        orderBy: {user: {name: 'asc'}},
+      }),
+      db.eventVolunteer.findMany({
+        where: {
+          OR: [{user_id: {not: null}}, {volunteer_id: {not: null}}],
+        },
+        include: {event: {select: {title: true}}},
+        orderBy: {registered_at: 'desc'},
+      }),
+    ])
 
     const registrationsByUser = new Map()
     const registrationsByVolunteer = new Map()
     for (const registration of registrations) {
       const event = {
-        eventTitle: registration.eventTitle,
+        eventTitle: registration.event.title,
         status: registration.status,
-        registeredAt: registration.registeredAt,
+        registeredAt: registration.registered_at,
       }
 
-      if (registration.userId) {
+      if (registration.user_id) {
         const userRegistrations =
-          registrationsByUser.get(registration.userId) || []
+          registrationsByUser.get(registration.user_id) || []
         userRegistrations.push(event)
-        registrationsByUser.set(registration.userId, userRegistrations)
+        registrationsByUser.set(registration.user_id, userRegistrations)
       }
 
-      if (registration.volunteerId) {
+      if (registration.volunteer_id) {
         const volunteerRegistrations =
-          registrationsByVolunteer.get(registration.volunteerId) || []
+          registrationsByVolunteer.get(registration.volunteer_id) || []
         volunteerRegistrations.push(event)
         registrationsByVolunteer.set(
-          registration.volunteerId,
+          registration.volunteer_id,
           volunteerRegistrations,
         )
       }
     }
 
     return volunteers.map(volunteer => ({
-      ...volunteer,
+      id: volunteer.id,
+      volunteerId: volunteer.id,
+      userId: volunteer.user_id,
+      name: volunteer.user.name,
+      email: volunteer.user.email,
+      role: volunteer.user.role,
+      createdAt: volunteer.created_at,
+      phone: volunteer.phone,
+      courseOrAffiliation: volunteer.course_or_affiliation,
       events:
-        registrationsByUser.get(volunteer.userId) ||
-        registrationsByVolunteer.get(volunteer.volunteerId) ||
+        registrationsByUser.get(volunteer.user_id) ||
+        registrationsByVolunteer.get(volunteer.id) ||
         [],
     }))
   }
@@ -72,15 +76,21 @@ class VolunteerModel {
    * @returns {Promise<Object|null>} Dados do voluntário ou null.
    */
   async findById(id) {
-    const [rows] = await db.query(
-      `SELECT v.id, v.user_id AS userId, u.name, u.email, v.phone,
-              v.course_or_affiliation, v.created_at
-       FROM volunteers v
-       JOIN users u ON u.id = v.user_id
-       WHERE v.id = ?`,
-      [id],
-    )
-    return rows[0] || null
+    const volunteer = await db.volunteer.findUnique({
+      where: {id: Number(id)},
+      include: {user: {select: {name: true, email: true}}},
+    })
+    if (!volunteer) return null
+
+    return {
+      id: volunteer.id,
+      userId: volunteer.user_id,
+      name: volunteer.user.name,
+      email: volunteer.user.email,
+      phone: volunteer.phone,
+      course_or_affiliation: volunteer.course_or_affiliation,
+      created_at: volunteer.created_at,
+    }
   }
 
   /**
@@ -89,11 +99,10 @@ class VolunteerModel {
    * @returns {Promise<{id: number}|null>} Identificador do cadastro ou null se não existir.
    */
   async findByUserId(userId) {
-    const [rows] = await db.query(
-      'SELECT id FROM volunteers WHERE user_id = ?',
-      [userId],
-    )
-    return rows[0] || null
+    return db.volunteer.findUnique({
+      where: {user_id: Number(userId)},
+      select: {id: true},
+    })
   }
 
   /**
@@ -102,15 +111,21 @@ class VolunteerModel {
    * @returns {Promise<Object|null>} Dados do voluntário ou null.
    */
   async findByEmail(email) {
-    const [rows] = await db.query(
-      `SELECT v.id, v.user_id AS userId, u.name, u.email, v.phone,
-              v.course_or_affiliation, v.created_at
-       FROM volunteers v
-       JOIN users u ON u.id = v.user_id
-       WHERE u.email = ?`,
-      [email],
-    )
-    return rows[0] || null
+    const volunteer = await db.volunteer.findFirst({
+      where: {user: {email}},
+      include: {user: {select: {name: true, email: true}}},
+    })
+    if (!volunteer) return null
+
+    return {
+      id: volunteer.id,
+      userId: volunteer.user_id,
+      name: volunteer.user.name,
+      email: volunteer.user.email,
+      phone: volunteer.phone,
+      course_or_affiliation: volunteer.course_or_affiliation,
+      created_at: volunteer.created_at,
+    }
   }
 
   /**
@@ -120,35 +135,23 @@ class VolunteerModel {
    * @returns {Promise<boolean>} True se atualizado com sucesso.
    */
   async update(id, {name, email, phone, courseOrAffiliation}) {
-    const connection = await db.getConnection()
-    try {
-      await connection.beginTransaction()
+    return db.$transaction(async transaction => {
+      const volunteer = await transaction.volunteer.findUnique({
+        where: {id: Number(id)},
+        select: {user_id: true},
+      })
+      if (!volunteer) return false
 
-      const [volunteers] = await connection.execute(
-        'SELECT user_id FROM volunteers WHERE id = ? FOR UPDATE',
-        [id],
-      )
-      if (!volunteers[0]) {
-        await connection.rollback()
-        return false
-      }
-
-      await connection.execute(
-        'UPDATE users SET name = ?, email = ? WHERE id = ?',
-        [name, email, volunteers[0].user_id],
-      )
-      const [result] = await connection.execute(
-        'UPDATE volunteers SET phone = ?, course_or_affiliation = ? WHERE id = ?',
-        [phone, courseOrAffiliation, id],
-      )
-      await connection.commit()
-      return result.affectedRows > 0
-    } catch (error) {
-      await connection.rollback()
-      throw error
-    } finally {
-      connection.release()
-    }
+      await transaction.user.update({
+        where: {id: volunteer.user_id},
+        data: {name, email},
+      })
+      await transaction.volunteer.update({
+        where: {id: Number(id)},
+        data: {phone, course_or_affiliation: courseOrAffiliation},
+      })
+      return true
+    })
   }
 
   /**
@@ -157,8 +160,10 @@ class VolunteerModel {
    * @returns {Promise<boolean>} True se eliminado com sucesso.
    */
   async delete(id) {
-    const [result] = await db.query('DELETE FROM volunteers WHERE id = ?', [id])
-    return result.affectedRows > 0
+    const result = await db.volunteer.deleteMany({
+      where: {id: Number(id)},
+    })
+    return result.count > 0
   }
 }
 

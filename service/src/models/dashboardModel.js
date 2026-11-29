@@ -12,16 +12,12 @@ class DashboardModel {
    * Quantidade de eventos ativos e de contas de voluntários cadastradas.
    */
   async getSummary() {
-    const [rows] = await db.query(
-      `SELECT
-         (SELECT COUNT(*) FROM events WHERE date >= CURRENT_TIMESTAMP) AS activeCampaigns,
-         (SELECT COUNT(DISTINCT v.user_id)
-          FROM volunteers v
-          JOIN users u ON u.id = v.user_id
-          WHERE u.role = 'volunteer') AS totalVolunteersRegistered`,
-    )
+    const [activeCampaigns, totalVolunteersRegistered] = await Promise.all([
+      db.event.count({where: {date: {gte: new Date()}}}),
+      db.volunteer.count({where: {user: {role: 'volunteer'}}}),
+    ])
 
-    return rows[0]
+    return {activeCampaigns, totalVolunteersRegistered}
   }
 }
 
