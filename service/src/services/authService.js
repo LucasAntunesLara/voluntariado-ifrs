@@ -115,7 +115,7 @@ class AuthService {
         email: normalizedEmail,
       })
     } catch (error) {
-      if (error.code === 'ER_DUP_ENTRY') {
+      if (error.code === 'ER_DUP_ENTRY' || error.code === 'P2002') {
         const conflictError = new Error(
           'Já existe uma conta ou cadastro de voluntário com este e-mail.',
         )
@@ -158,7 +158,7 @@ class AuthService {
    * @returns {Promise<{ token: string, user: { id: number|string, name: string, email: string, role: string } }>}
    * Objeto contendo o token JWT e os dados básicos do usuário recém-registado.
    * @throws {Error} Com `status = 409` se já existir uma conta com o e-mail informado
-   * (verificação prévia ou captura de `ER_DUP_ENTRY` do banco de dados).
+   * (verificação prévia ou captura de conflito de unicidade do banco de dados).
    * @throws {Error} Repassa outros erros inesperados lançados pela camada de persistência.
    */
   async register(name, email, phone, password) {
@@ -182,7 +182,7 @@ class AuthService {
 
       return this.createSession(user)
     } catch (error) {
-      if (error.code === 'ER_DUP_ENTRY') {
+      if (error.code === 'ER_DUP_ENTRY' || error.code === 'P2002') {
         const conflictError = new Error('Já existe uma conta com este e-mail.')
         conflictError.status = 409
         throw conflictError
@@ -216,7 +216,7 @@ class AuthService {
         password: hashedPassword,
       })
     } catch (error) {
-      if (error.code === 'ER_DUP_ENTRY') {
+      if (error.code === 'ER_DUP_ENTRY' || error.code === 'P2002') {
         const conflictError = new Error('Já existe uma conta com este e-mail.')
         conflictError.status = 409
         throw conflictError

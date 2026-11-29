@@ -78,7 +78,7 @@ class VolunteerService {
             : 'Comunidade Externa',
       })
     } catch (error) {
-      if (error.code === 'ER_DUP_ENTRY') {
+      if (error.code === 'ER_DUP_ENTRY' || error.code === 'P2002') {
         const conflictError = new Error('Já existe uma conta com este e-mail.')
         conflictError.status = 409
         throw conflictError

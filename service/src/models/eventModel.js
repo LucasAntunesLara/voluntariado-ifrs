@@ -8,13 +8,18 @@ class EventModel {
    */
   static async create(data) {
     const {title, description, location, date, max_volunteers} = data
+    const event = await db.event.create({
+      data: {
+        title,
+        description,
+        location,
+        date: new Date(date),
+        max_volunteers,
+      },
+      select: {id: true},
+    })
 
-    const [result] = await db.query(
-      'INSERT INTO events (title, description, location, date, max_volunteers) VALUES (?, ?, ?, ?, ?)',
-      [title, description, location, date, max_volunteers],
-    )
-
-    return result.insertId
+    return event.id
   }
 
   /**
@@ -23,9 +28,9 @@ class EventModel {
    * @returns {Promise<Object|undefined>} Evento encontrado ou undefined se não existir.
    */
   static async findById(id) {
-    const [rows] = await db.query('SELECT * FROM events WHERE id = ?', [id])
-
-    return rows[0]
+    return (
+      (await db.event.findUnique({where: {id: Number(id)}})) || undefined
+    )
   }
 
   /**
@@ -33,15 +38,21 @@ class EventModel {
    * @returns {Promise<Array<Object>>} Lista de eventos com o total de voluntários aprovados.
    */
   static async findAll() {
-    const [rows] = await db.query(
-      `SELECT e.*,
-              (SELECT COUNT(*) FROM event_volunteers ev
-               WHERE ev.event_id = e.id AND ev.status = 'approved') AS volunteers_count
-       FROM events e
-       ORDER BY e.date ASC`,
-    )
+    const events = await db.event.findMany({
+      orderBy: {date: 'asc'},
+      include: {
+        _count: {
+          select: {
+            event_volunteers: {where: {status: 'approved'}},
+          },
+        },
+      },
+    })
 
-    return rows
+    return events.map(({_count, ...event}) => ({
+      ...event,
+      volunteers_count: _count.event_volunteers,
+    }))
   }
 
   /**
@@ -52,13 +63,18 @@ class EventModel {
    */
   static async update(id, data) {
     const {title, description, location, date, max_volunteers} = data
+    const result = await db.event.updateMany({
+      where: {id: Number(id)},
+      data: {
+        title,
+        description,
+        location,
+        date: new Date(date),
+        max_volunteers,
+      },
+    })
 
-    const [result] = await db.query(
-      'UPDATE events SET title = ?, description = ?, location = ?, date = ?, max_volunteers = ? WHERE id = ?',
-      [title, description, location, date, max_volunteers, id],
-    )
-
-    return result.affectedRows
+    return result.count
   }
 
   /**
@@ -67,8 +83,8 @@ class EventModel {
    * @returns {Promise<number>} Número de linhas removidas.
    */
   static async delete(id) {
-    const [result] = await db.query('DELETE FROM events WHERE id = ?', [id])
-    return result.affectedRows
+    const result = await db.event.deleteMany({where: {id: Number(id)}})
+    return result.count
   }
 }
 

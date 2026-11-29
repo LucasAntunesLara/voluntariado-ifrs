@@ -1,0 +1,77 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  volunteer
+
+  @@map("user_role")
+}
+
+enum RegistrationStatus {
+  pending
+  approved
+  rejected
+
+  @@map("registration_status")
+}
+
+model User {
+  id               Int              @id @default(autoincrement())
+  name             String           @db.VarChar(100)
+  email            String           @unique(map: "email") @db.VarChar(100)
+  password         String           @db.VarChar(255)
+  role             UserRole         @default(volunteer)
+  created_at       DateTime         @default(now()) @db.Timestamp(0)
+  volunteer        Volunteer?
+  event_volunteers EventVolunteer[] @relation("UserEventVolunteers")
+
+  @@map("users")
+}
+
+model Event {
+  id               Int              @id @default(autoincrement())
+  title            String           @db.VarChar(150)
+  description      String           @db.Text
+  location         String           @db.VarChar(150)
+  date             DateTime         @db.DateTime(0)
+  max_volunteers   Int
+  created_at       DateTime         @default(now()) @db.Timestamp(0)
+  event_volunteers EventVolunteer[]
+
+  @@map("events")
+}
+
+model Volunteer {
+  id                    Int              @id @default(autoincrement())
+  user_id               Int              @unique(map: "user_id")
+  phone                 String?          @db.VarChar(20)
+  course_or_affiliation String?          @default("Comunidade Externa") @db.VarChar(100)
+  created_at            DateTime         @default(now()) @db.Timestamp(0)
+  user                  User             @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  event_volunteers      EventVolunteer[] @relation("VolunteerEventVolunteers")
+
+  @@map("volunteers")
+}
+
+model EventVolunteer {
+  id            Int                @id @default(autoincrement())
+  event_id      Int
+  volunteer_id  Int?
+  user_id       Int?
+  status        RegistrationStatus @default(approved)
+  registered_at DateTime           @default(now()) @db.Timestamp(0)
+  event         Event              @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  volunteer     Volunteer?         @relation("VolunteerEventVolunteers", fields: [volunteer_id], references: [id], onDelete: Cascade)
+  user          User?              @relation("UserEventVolunteers", fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([event_id, volunteer_id], map: "unique_event_volunteer")
+  @@unique([event_id, user_id], map: "unique_event_user")
+  @@map("event_volunteers")
+}
