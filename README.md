@@ -188,6 +188,10 @@ O seed inclui a conta administrativa `admin@ifrs.edu.br` com senha `123456`, al�
 | `service` | `npm run dev`               | Inicia a API com reinicialização automática |
 | `service` | `npm start`                 | Inicia a API                                |
 | `service` | `npm run lint`              | Executa o ESLint                            |
+| `service` | `npm test`                  | Executa os testes unitários e de integração |
+| `service` | `npm run test:unit`         | Executa apenas os testes unitários          |
+| `service` | `npm run test:integration`  | Executa os testes HTTP com Supertest        |
+| `service` | `npm run test:e2e`          | Executa o fluxo de login com Selenium       |
 | `service` | `npm run db:migrate`        | Cria/aplica migrations em desenvolvimento   |
 | `service` | `npm run db:migrate:deploy` | Aplica migrations versionadas               |
 | `service` | `npm run db:seed`           | Insere ou atualiza dados fictícios          |
@@ -195,6 +199,52 @@ O seed inclui a conta administrativa `admin@ifrs.edu.br` com senha `123456`, al�
 | `client`  | `npm run build`             | Gera a versão de produção                   |
 | `client`  | `npm run preview`           | Serve localmente a versão de produção       |
 | `client`  | `npm run lint`              | Executa o ESLint                            |
+
+## 🧪 Testes
+
+Instale as dependências na pasta `service` com `npm install`. Os testes unitários e de integração não exigem um banco de dados configurado:
+
+```bash
+cd service
+npm test
+```
+
+Também é possível executar cada categoria separadamente:
+
+```bash
+npm run test:unit
+npm run test:integration
+```
+
+- `npm test` executa as suítes unitária e de integração.
+- `npm run test:unit` executa apenas os testes unitários de autenticação.
+- `npm run test:integration` executa os testes HTTP de autenticação com Supertest.
+
+### Teste E2E com Selenium
+
+Para executar o teste ponta a ponta de login, inicie a API e o frontend, configure o banco de dados e aplique o seed:
+
+```bash
+cd service
+npm run dev
+
+cd ../client
+npm run dev
+
+cd ../service
+npm run db:seed
+npm run test:e2e
+```
+
+É necessário ter o Chrome instalado. Por padrão, o cenário usa a conta de demonstração `admin@ifrs.edu.br` / `123456`. Os seguintes valores podem ser sobrescritos por variáveis de ambiente:
+
+| Variável             | Valor padrão          | Descrição                      |
+| -------------------- | --------------------- | ------------------------------ |
+| `E2E_FRONTEND_URL`   | `http://localhost:5173` | Endereço da interface web    |
+| `E2E_LOGIN_EMAIL`    | `admin@ifrs.edu.br`   | E-mail usado no login          |
+| `E2E_LOGIN_PASSWORD` | `123456`              | Senha usada no login           |
+
+As requisições HTTP são registradas no console como JSON pelo Winston, com método, URL, status e duração. Configure `LOG_LEVEL` para ajustar o nível mínimo de log.
 
 ## 🛣️ Endpoints da API
 
