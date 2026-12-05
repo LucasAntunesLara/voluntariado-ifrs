@@ -1,6 +1,11 @@
-const app = require('./src/app')
-// eslint-disable-next-line
+require('dotenv').config()
+
+const {app, logger} = require('./src/app')
 const PORT = Number(process.env.PORT) || 3000
+
 app.listen(PORT, () => {
-  console.log(`API disponível em http://localhost:${PORT}`)
+  logger.info('Servidor iniciado com sucesso', {
+    route: '/',
+    url: `http://localhost:${PORT}`,
+  })
 })
