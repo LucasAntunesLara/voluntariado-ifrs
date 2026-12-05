@@ -6,6 +6,9 @@ const express = require('express')
 const cors = require('cors')
 const swaggerUi = require('swagger-ui-express')
 const swaggerDocs = require('./config/swagger')
+const {requestLogger} = require('./middlewares/requestLogger')
+const {errorHandler} = require('./middlewares/errorHandler')
+const {logger} = require('./logger')
 
 const authRoutes = require('./routes/authRoutes')
 const eventRoutes = require('./routes/eventRoutes')
@@ -17,6 +20,7 @@ const app = express()
 
 app.use(cors())
 app.use(express.json())
+app.use(requestLogger)
 
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs))
 
@@ -48,4 +52,12 @@ app.get('/', (req, res) => {
   res.json({status: 'API rodando com sucesso!'})
 })
 
+app.use((req, res) => {
+  res.status(404).json({error: 'Rota não encontrada.'})
+})
+
+app.use(errorHandler)
+
 module.exports = app
+module.exports.app = app
+module.exports.logger = logger
