@@ -1,3 +1,8 @@
+/**
+ * @file login.e2e.js
+ * @description Teste ponta a ponta do fluxo de validação e autenticação no frontend.
+ */
+
 const assert = require('node:assert/strict')
 const {Builder, By, until} = require('selenium-webdriver')
 
@@ -8,6 +13,12 @@ const baseUrl = (
 const email = process.env.E2E_LOGIN_EMAIL || 'admin@ifrs.edu.br'
 const password = process.env.E2E_LOGIN_PASSWORD || '123456'
 
+/**
+ * Executa o cenário ponta a ponta de login válido e inválido no frontend.
+ * @async
+ * @returns {Promise<void>} Conclui após validar o dashboard ou encerra o driver em caso de falha.
+ * @throws {Error} Propaga uma falha de navegação, validação ou autenticação.
+ */
 async function runLoginE2E() {
   // Inicia o navegador
   let driver = await new Builder().forBrowser('chrome').build()

@@ -1,5 +1,14 @@
+/**
+ * @file authRoutes.test.js
+ * @description Testes de integração das rotas de autenticação e do tratamento de requisições.
+ */
+
 const bcrypt = require('bcryptjs')
 const request = require('supertest')
+
+jest.mock('uuid', () => ({
+  v4: () => 'integration-test-request-id',
+}))
 
 jest.mock('../../src/config/database', () => ({
   user: {

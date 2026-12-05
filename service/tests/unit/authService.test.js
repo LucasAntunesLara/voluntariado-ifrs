@@ -1,3 +1,8 @@
+/**
+ * @file authService.test.js
+ * @description Testes unitários das regras de autenticação do serviço de usuários.
+ */
+
 const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 
